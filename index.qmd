@@ -1,0 +1,29 @@
+---
+title: "Forecasting U.S. Sports Betting Handle"
+author: "Alfonso Straffon"
+date: "December 2, 2026"
+---
+
+# Introduction
+
+# Data
+
+# Exploratory Data Analysis
+
+# Data Preparation for Modeling
+
+# Training and Test Sets
+
+# Regression Tree
+
+# Random Forest
+
+# Model Evaluation and Selection
+
+# Forecasting Applications
+
+# Prediction Uncertainty
+
+# Conclusions
+
+# API and Docker

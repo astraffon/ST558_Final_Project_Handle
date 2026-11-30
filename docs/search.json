@@ -1,0 +1,9 @@
+[
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "",
+    "text": "Introduction\n\n\nData\n\n\nExploratory Data Analysis\n\n\nData Preparation for Modeling\n\n\nTraining and Test Sets\n\n\nRegression Tree\n\n\nRandom Forest\n\n\nModel Evaluation and Selection\n\n\nForecasting Applications\n\n\nPrediction Uncertainty\n\n\nConclusions\n\n\nAPI and Docker"
+  }
+]
