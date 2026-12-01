@@ -6,9 +6,413 @@ date: "December 2, 2026"
 
 # Introduction
 
+The objective of this project is to develop a predictive model for monthly sports betting handle across U.S. states.
+
+This project builds on the work completed in Project 2, where we developed a Shiny application to explore historical sports betting activity across U.S. jurisdictions.
+
+In developing our predictive model, we will take into consideration differences in population, regulatory market structure, market maturity, distribution channels and seasonality.
+
+Our goal is to develop a model that can forecast sports betting handle in both existing markets and states that have yet to launch sports betting. Ideally, the model will allow us to generate monthly forecasts over a period of up to three years.
+
+We will evaluate two modeling approaches, a regression tree and a random forest, compare their predictive performance and determine which model is better suited for our forecasting exercise.
+
 # Data
 
+For this project, we will be using the same data we used in Project 2. The sports betting dataset consists of 2,377 monthly observations across 35 U.S. jurisdictions, covering the period from June 2018 through August 2026. The data was personally collected and compiled from reports published primarily by state gaming regulators.
+
+While the dataset includes several industry metrics, we will focus on sports betting handle, which represents the total amount wagered by customers and is generally considered a more stable measure of consumer demand than revenue. We will also examine the breakdown of mobile and retail sports betting activity where available.
+
+We will also be using annual state population estimates from the U.S. Census Bureau covering the period from 2018 through 2025 to calculate per capita values.
+
+```{r}
+# Load tidyverse for data manipulation and visualization
+library(tidyverse)
+
+# Import the cleaned sports betting data from Project 2
+sports <- read_csv("data/sports_betting_clean.csv",
+                   show_col_types = FALSE)
+
+# Import the cleaned state population data from Project 2
+population <- read_csv("data/state_population_clean.csv",
+                       show_col_types = FALSE)
+
+# Examine the dimensions of both datasets
+dim(sports)
+dim(population)
+
+# Examine the variables and their data types
+glimpse(sports)
+glimpse(population)
+```
 # Exploratory Data Analysis
+
+Before fitting our predictive models, we will explore the data to better understand the historical growth and development of sports betting markets across the U.S.
+
+One important consideration is that states launched sports betting at different points in time. As a result, our dataset contains markets at different stages of maturity and with different lengths of reporting history.
+
+We will explore the relationship between sports betting handle, population, regulatory market structure, distribution channels, market maturity and seasonality.
+
+This exploratory analysis will help us determine which variables may be appropriate to include in our predictive models.
+
+## Historical Reporting by State
+
+```{r}
+# Count the number of unique sports betting jurisdictions
+n_distinct(sports$state)
+
+# Identify the earliest and latest reporting months
+range(sports$month)
+
+# Count the number of monthly observations for each jurisdiction
+state_summary <- sports |>
+  group_by(state) |>
+  summarise(
+    observations = n(),
+    first_month = min(month),
+    last_month = max(month),
+    .groups = "drop"
+  ) |>
+  arrange(first_month)
+
+# Display the summary for all jurisdictions
+knitr::kable(state_summary)
+```
+As expected, there are considerable differences in the length of reporting history across states. While Delaware, New Jersey and Nevada have 99 monthly observations, Missouri, which launched sports betting in December 2025, has only nine observations.
+
+These differences will need to be taken into consideration when examining historical market growth and maturity.
+
+## Incorporating Population Data
+
+Given the differences in population across states, we will incorporate population data into our sports betting dataset. This will allow us to analyze sports betting activity on a per capita basis and make more meaningful comparisons across markets of different sizes.
+
+Since our population data only extends through 2025, we will use the 2025 population estimates as an approximation for 2026 and any short-term future forecast.
+
+```{r}
+# Create a reporting year variable from the monthly date
+# Use 2025 population estimates for observations in 2026
+sports_pop <- sports |>
+  mutate(
+    year = lubridate::year(month),
+    population_year = if_else(year == 2026, 2025, year)
+  ) |>
+
+  # Join sports betting and population data by state and year
+  left_join(
+    population,
+    by = c("state", "population_year" = "year")
+  )
+
+# Verify the dimensions of our combined dataset
+dim(sports_pop)
+
+# Check whether any observations are missing population data
+sum(is.na(sports_pop$population))
+```
+
+After joining the two datasets, we have a total of 2,377 observations and 21 variables, with no missing population values.
+
+## Sports Betting Handle Per Capita
+
+We will now calculate monthly sports betting handle per capita. This will be the response variable in our predictive models.
+
+```{r}
+# Calculate monthly sports betting handle per capita
+sports_pop <- sports_pop |>
+  mutate(
+    handle_per_capita = handle / population
+  )
+
+# Examine the distribution of monthly handle per capita
+summary(sports_pop$handle_per_capita)
+
+# Calculate the standard deviation
+sd(sports_pop$handle_per_capita, na.rm = TRUE)
+```
+
+We observe considerable variability in monthly sports betting handle per capita, with a mean of approximately $48 and a median of $38. The standard deviation of approximately $45 also highlights the dispersion in our observations.
+
+Some of this variability may be attributable to differences in market maturity, regulatory market structure, distribution channels and seasonality, which we will examine further.
+
+## Incorporating Market Structure Data
+
+In addition to population, we want to take into account the regulatory structure of each sports betting market. We have classified mobile sports betting markets into four categories:
+
+- **Competitive:** Markets with a broader number of competing mobile sports betting operators.
+- **Restricted:** Markets with a limited number of mobile sports betting operators.
+- **Exclusive:** Markets with a single mobile sports betting operator.
+- **None:** Markets without statewide mobile sports betting.
+
+Our dataset also accounts for changes in market structure over time.
+
+```{r}
+# Load readxl to import Excel files
+library(readxl)
+
+# Import the market structure dataset
+market_structure <- read_excel("data/state_market_structure.xlsx")
+
+# Examine the dimensions and variables of the dataset
+dim(market_structure)
+glimpse(market_structure)
+
+# Convert date-time variables to Date variables
+market_structure <- market_structure |>
+  mutate(
+    effective_month = as.Date(effective_month),
+    first_reporting_month = as.Date(first_reporting_month),
+    first_positive_mobile = as.Date(first_positive_mobile),
+    first_positive_retail = as.Date(first_positive_retail)
+  )
+
+# Join the sports betting and market structure datasets
+# Match each state and reporting month to the most recent
+# effective market structure as of that month
+sports_market <- sports_pop |>
+  left_join(
+    market_structure,
+    by = join_by(state, closest(month >= effective_month)),
+    relationship = "many-to-one"
+  )
+
+# Examine the dimensions of the combined dataset
+dim(sports_market)
+
+# Check for missing market structure classifications
+sum(is.na(sports_market$mobile_market_structure))
+
+# Count monthly observations by market structure
+sports_market |>
+  count(mobile_market_structure) |>
+  knitr::kable()
+```
+
+After joining the three datasets, we have a total of 2,377 observations and 28 variables. All observations have been assigned a market structure classification. Approximately 60% of our monthly observations correspond to competitive mobile sports betting markets. 
+
+For purposes of our predictive models, we will exclude Nevada and Washington, D.C. The large number of tourists visiting Nevada and the number of daily commuters entering Washington, D.C. can skew our per capita figures. Additionally, Nevada is a mature sports betting market that predates the overturning of PASPA in 2018, making it less suitable for our analysis of market growth and maturity.
+
+However, given the maturity of Nevada's sports betting market, we will retain its historical data to help us better understand seasonality in sports betting activity.
+
+## Market Maturity
+
+Given that sports betting markets have launched at different points in time, we want to take into account the maturity of each market. We will distinguish between the number of months since a market first started reporting sports betting activity and the number of months since it first started reporting mobile sports betting activity.
+
+```{r}
+# Create variables to account for market maturity
+sports_market <- sports_market |>
+  mutate(
+    # Calculate the number of months since initial launch
+    months_since_launch =
+      (lubridate::year(month) -
+         lubridate::year(first_reporting_month)) * 12 +
+      lubridate::month(month) -
+      lubridate::month(first_reporting_month),
+
+    # Calculate the number of months since mobile launch
+    # Assign NA if mobile betting has not yet launched
+    months_since_mobile_launch = if_else(
+      month >= first_positive_mobile,
+      (lubridate::year(month) -
+         lubridate::year(first_positive_mobile)) * 12 +
+        lubridate::month(month) -
+        lubridate::month(first_positive_mobile),
+      NA_real_
+    ),
+
+    # Create a categorical variable for the launch month
+    launch_month = factor(
+      lubridate::month(first_reporting_month),
+      levels = 1:12,
+      labels = month.abb
+    )
+  )
+
+# Examine the distribution of market maturity
+summary(sports_market$months_since_launch)
+summary(sports_market$months_since_mobile_launch)
+```
+
+### Inaugural Months
+
+Handle during the inaugural month of a market may not be representative of normal betting activity, either because the market was operational for only part of the month or because of aggressive promotional spending by operators.
+
+We will retain these observations but create variables to identify the inaugural months of both overall sports betting and mobile sports betting.
+
+```{r}
+# Identify inaugural months for sports betting and mobile betting
+sports_market <- sports_market |>
+  mutate(
+    inaugural_month = month == first_reporting_month,
+    inaugural_mobile_month = !is.na(first_positive_mobile) &
+      month == first_positive_mobile
+  )
+
+# Count inaugural months
+sum(sports_market$inaugural_month)
+sum(sports_market$inaugural_mobile_month)
+```
+As expected, we identified 35 inaugural reporting months, one for each jurisdiction in our dataset. We also identified 31 inaugural mobile sports betting months, as four states (Mississippi, Montana, Nebraska and South Dakota) did not offer statewide mobile sports betting during our reporting period.
+
+## Distribution Channels
+
+We also want to distinguish between markets that offer retail sports betting, mobile sports betting, or both. Given that some states introduced mobile and retail sports betting at different points in time, our classification will account for changes in the availability of these distribution channels over time.
+
+```{r}
+# Create a categorical variable for distribution channels
+# Use the first reported activity dates to determine
+# which channels were available during each month
+sports_market <- sports_market |>
+  mutate(
+    distribution_channel = case_when(
+
+      # Account for West Virginia's temporary mobile suspension
+      state == "WV" &
+        month >= as.Date("2019-04-01") &
+        month <= as.Date("2019-07-01") ~ "Retail",
+
+      # Both mobile and retail have launched
+      month >= first_positive_mobile &
+        month >= first_positive_retail ~ "Both",
+
+      # Only mobile has launched
+      month >= first_positive_mobile ~ "Mobile",
+
+      # Only retail has launched
+      month >= first_positive_retail ~ "Retail",
+
+      # Reporting history is insufficient
+      TRUE ~ NA_character_
+    ),
+
+    # Convert distribution channel to a categorical variable
+    distribution_channel = factor(distribution_channel)
+  )
+
+# Count observations by distribution channel
+sports_market |>
+  count(distribution_channel) |>
+  knitr::kable()
+```
+
+The 19 observations without a distribution channel classification correspond to Nevada between June 2018 and December 2019, prior to Nevada reporting mobile and retail handle separately. Since Nevada will not be included in our predictive models, we will leave these observations unchanged.
+
+## Sports Betting Handle Per Capita by Market Year
+
+Given that sports betting markets launched at different points in time, we will compare handle per capita across states at similar stages of market maturity.
+
+For this analysis, we will exclude the inaugural month of each market and group subsequent observations into 12-month periods. We will only include completed market years to ensure that each period captures a full seasonal cycle.
+
+```{r}
+# Calculate annual handle per capita by market year
+state_market_year <- sports_market |>
+
+  # Exclude Nevada, Washington D.C. and inaugural months
+  filter(
+    primary_model_include == TRUE,
+    months_since_launch > 0
+  ) |>
+
+  # Assign each observation to a market year
+  mutate(
+    market_year = ceiling(months_since_launch / 12)
+  ) |>
+
+  # Group observations by state and market year
+  group_by(state, market_year) |>
+
+  # Calculate annual handle per capita
+  summarise(
+    observations = n(),
+    annual_handle_per_capita = sum(handle_per_capita),
+    .groups = "drop"
+  ) |>
+
+  # Retain only completed 12-month periods
+  filter(observations == 12)
+```
+
+```{r}
+# Create a function to plot selected market years
+plot_market_years <- function(first_year, last_year) {
+
+  state_market_year |>
+
+    # Select the market years to display
+    filter(between(market_year, first_year, last_year)) |>
+
+    # Allow states to be ranked independently within each year
+    mutate(
+      state_year = paste(state, market_year, sep = "_")
+    ) |>
+
+    ggplot(
+      aes(
+        x = annual_handle_per_capita,
+        y = reorder(state_year, annual_handle_per_capita)
+      )
+    ) +
+    geom_col(fill = "steelblue", width = 0.75) +
+
+    # Create a separate panel for each market year
+    facet_wrap(
+      ~ market_year,
+      ncol = 2,
+      scales = "free_y",
+      labeller = labeller(
+        market_year = function(x) paste("Year", x)
+      )
+    ) +
+
+    # Display only the state abbreviation
+    scale_y_discrete(
+      labels = function(x) sub("_.*", "", x)
+    ) +
+
+    # Maintain a consistent dollar scale across all years
+    scale_x_continuous(
+      labels = scales::label_dollar(),
+      limits = c(0, max(state_market_year$annual_handle_per_capita)),
+      breaks = seq(0, 2000, by = 500)
+    ) +
+
+    labs(
+      title = "Annual Sports Betting Handle Per Capita",
+      x = "Annual Handle Per Capita",
+      y = NULL
+    ) +
+
+    theme_minimal(base_size = 12) +
+    theme(
+      panel.grid.major.y = element_blank(),
+      panel.grid.minor = element_blank(),
+      strip.text = element_text(face = "bold", size = 13),
+      axis.text.y = element_text(size = 10),
+      panel.spacing = grid::unit(1.5, "lines"),
+      plot.title = element_text(face = "bold"),
+
+      # Add extra space to prevent axis labels from being cut off
+      plot.margin = margin(t = 10, r = 30, b = 10, l = 10)
+    )
+}
+```
+
+```{r}
+#| fig-width: 12
+#| fig-height: 13
+
+# Plot the first four years of market operations
+plot_market_years(1, 4)
+```
+
+```{r}
+#| fig-width: 12
+#| fig-height: 8
+
+# Plot years five through eight of market operations
+plot_market_years(5, 8)
+```
+The charts highlight considerable differences in annual sports betting handle per capita across states, even when comparing markets at similar stages of maturity. We also observe that handle per capita generally increases as markets mature, particularly during the first few years of operations.
+
+However, some of these differences may be attributable to when states introduced mobile sports betting and the regulatory structure of their respective markets. Additionally, the number of observations decreases considerably in later market years, given that many states have only recently launched sports betting.
 
 # Data Preparation for Modeling
 
