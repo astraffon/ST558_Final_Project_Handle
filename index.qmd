@@ -1018,9 +1018,613 @@ Interestingly, while restricted markets initially exhibit higher handle per capi
 
 These observations provide further support for including both regulatory market structure and market maturity as predictors in our models. However, we should exercise some caution when interpreting the growth patterns of restricted and exclusive markets given that each category is represented by only four states.
 
+## Annual Market Growth Rates
+
+To better understand the relationship between market maturity and growth, we will calculate annual growth rates in handle per capita following the introduction of mobile sports betting.
+
+We will exclude inaugural mobile months, given that these may represent partial months of operations, and retain only complete 12-month periods. Since each market year encompasses an entire sports calendar, we will use unadjusted handle per capita.
+
+```{r}
+# Calculate annual handle per capita following mobile launch
+annual_market_growth_all <- sports_market |>
+
+  # Exclude Nevada and Washington, D.C.
+  filter(
+    primary_model_include == TRUE,
+    months_since_mobile_launch >= 1
+  ) |>
+
+  # Classify observations by year of mobile market maturity
+  mutate(
+    market_year = ceiling(months_since_mobile_launch / 12)
+  ) |>
+
+  # Group observations by state and market year
+  group_by(state, market_year) |>
+
+  # Retain only complete years with reported handle per capita
+  filter(
+    n() == 12,
+    n_distinct(month) == 12,
+    all(!is.na(handle_per_capita))
+  ) |>
+
+  # Calculate annual handle per capita
+  summarise(
+    annual_handle_per_capita = sum(handle_per_capita),
+    .groups = "drop"
+  )
+```
+
+```{r}
+# Calculate annual growth rates across all available years
+annual_growth_rates_all <- annual_market_growth_all |>
+
+  # Group observations by state
+  group_by(state) |>
+
+  # Arrange observations chronologically within each state
+  arrange(market_year, .by_group = TRUE) |>
+
+  mutate(
+    # Retrieve the previous year's handle per capita
+    previous_year_handle = lag(annual_handle_per_capita),
+
+    # Calculate year-over-year growth for consecutive years
+    annual_growth = if_else(
+      market_year - lag(market_year) == 1 &
+        previous_year_handle > 0,
+      (annual_handle_per_capita / previous_year_handle - 1) * 100,
+      NA_real_
+    )
+  ) |>
+  ungroup()
+
+# Summarize annual growth rates by market maturity
+annual_growth_summary <- annual_growth_rates_all |>
+
+  # Exclude observations without a prior-year comparison
+  filter(!is.na(annual_growth)) |>
+
+  # Group observations by market year
+  group_by(market_year) |>
+
+  summarise(
+    number_of_states = n_distinct(state),
+    mean_growth = mean(annual_growth),
+    median_growth = median(annual_growth),
+    lower_quartile = quantile(annual_growth, 0.25),
+    upper_quartile = quantile(annual_growth, 0.75),
+    .groups = "drop"
+  )
+
+# Display the annual growth summary
+knitr::kable(annual_growth_summary, digits = 2)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Visualize annual growth rates by market maturity
+annual_growth_summary |>
+  ggplot(aes(x = market_year)) +
+
+  # Display the interquartile range
+  geom_ribbon(
+    aes(
+      ymin = lower_quartile,
+      ymax = upper_quartile
+    ),
+    fill = "steelblue",
+    alpha = 0.2
+  ) +
+
+  # Display median annual growth
+  geom_line(
+    aes(y = median_growth),
+    color = "steelblue",
+    linewidth = 1
+  ) +
+
+  # Display individual annual median values
+  geom_point(
+    aes(y = median_growth),
+    color = "steelblue"
+  ) +
+
+  # Display mean annual growth
+  geom_line(
+    aes(y = mean_growth),
+    color = "firebrick",
+    linetype = "dashed",
+    linewidth = 0.9
+  ) +
+
+  # Add a reference line representing zero growth
+  geom_hline(
+    yintercept = 0,
+    linetype = "dotted",
+    color = "gray40"
+  ) +
+
+  # Display each year of market maturity
+  scale_x_continuous(breaks = 2:8) +
+
+  labs(
+    title = "Annual Sports Betting Growth by Market Maturity",
+    subtitle = "Mean, Median and Interquartile Range",
+    x = "Year of Mobile Sports Betting Operations",
+    y = "Annual Growth in Handle Per Capita (%)",
+    caption = "Blue solid line: Median | Red dashed line: Mean"
+  ) +
+  theme_minimal()
+```
+
+When examining annual growth rates over a longer period, we observe a clear deceleration in growth as sports betting markets mature. While median annual growth exceeds 20% during the second and third years following the introduction of mobile sports betting, it falls below 10% by the fifth year.
+
+These results suggest a nonlinear relationship between market maturity and growth. While median annual growth turns negative during the seventh and eighth years, we should exercise caution when interpreting these results given the limited number of states represented.
+
+## Impact of COVID on Sports Betting Activity
+
+Given the disruption to the U.S. sports calendar and the temporary closure of retail sportsbooks during COVID, we want to examine the extent to which sports betting activity during this period may not be representative of normal market conditions.
+
+To reduce the impact of changes in the composition of our sample, we will restrict our analysis to states with complete reporting histories from 2019 through 2021.
+
+```{r}
+# Identify states with complete reporting histories from 2019 to 2021
+covid_states <- sports_market |>
+
+  # Exclude Nevada and Washington, D.C.
+  filter(
+    primary_model_include == TRUE,
+    year >= 2019,
+    year <= 2021
+  ) |>
+
+  # Group observations by state
+  group_by(state) |>
+
+  # Retain states with all 36 monthly observations
+  filter(
+    n() == 36,
+    n_distinct(month) == 36,
+    all(!is.na(handle))
+  ) |>
+  ungroup()
+
+# Identify the states included in our analysis
+covid_states |>
+  distinct(state) |>
+  knitr::kable()
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Examine sports betting activity before, during and after
+# the initial COVID disruption
+covid_states |>
+
+  # Group observations by reporting month
+  group_by(month) |>
+
+  # Calculate median seasonally adjusted handle per capita
+  summarise(
+    median_handle = median(
+      handle_per_capita_adjusted, na.rm = TRUE
+    ),
+    .groups = "drop"
+  ) |>
+
+  # Visualize sports betting activity over time
+  ggplot(aes(x = month, y = median_handle)) +
+
+  # Highlight the period of major sports calendar disruptions
+  annotate(
+    "rect",
+    xmin = as.Date("2020-03-01"),
+    xmax = as.Date("2020-08-01"),
+    ymin = -Inf,
+    ymax = Inf,
+    fill = "red",
+    alpha = 0.1
+  ) +
+
+  geom_line(color = "steelblue", linewidth = 1) +
+  geom_point(color = "steelblue") +
+
+  scale_x_date(
+    date_breaks = "3 months",
+    date_labels = "%b %Y"
+  ) +
+
+  labs(
+    title = "Impact of COVID on Sports Betting Activity",
+    subtitle = "States with Complete Reporting Histories, 2019–2021",
+    x = "Reporting Month",
+    y = "Median Adjusted Handle Per Capita ($)"
+  ) +
+
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+We observe a considerable decline in seasonally adjusted handle per capita between March and July 2020, coinciding with the disruption to the U.S. sports calendar during COVID.
+
+Given that our objective is to forecast sports betting handle under normal market conditions, we will exclude observations from March through July 2020 when training and evaluating our predictive models. However, we will retain these observations in our historical dataset.
+
+## Negative Handle Observations
+
+Before preparing our data for modeling, we want to identify any observations with negative reported handle, as these would not be representative of actual sports betting activity.
+
+```{r}
+# Identify observations with negative reported handle
+sports_market |>
+  filter(handle < 0) |>
+  select(
+    state,
+    month,
+    handle,
+    handle_per_capita
+  ) |>
+  knitr::kable(digits = 2)
+```
+
+Of the 2,377 monthly observations in our dataset, only one has negative reported handle. This observation corresponds to New York in February 2020 and appears to be attributable to an accounting adjustment.
+
+While we will retain this observation in our historical dataset, we will exclude it when training and evaluating our predictive models.
+
+## Summary of Exploratory Data Analysis
+
+Our exploratory analysis has provided valuable insight into the growth and development of sports betting markets across the U.S.
+
+We observe considerable differences in sports betting handle per capita across regulatory market structures, a nonlinear relationship between market maturity and handle, and relatively consistent seasonal patterns across markets. We also observe differences in sports betting activity during inaugural months.
+
+Based on our exploratory analysis, we will use monthly sports betting handle per capita as our response variable and the following eight predictors in our models.
+
+| Predictor | Description |
+|---|---|
+| `population` | Annual state population |
+| `months_since_launch` | Number of months since initial sports betting launch |
+| `months_since_mobile_launch` | Number of months since mobile sports betting launch |
+| `mobile_market_structure` | Competitive, Restricted, Exclusive or None |
+| `distribution_channel` | Mobile, Retail or Both |
+| `calendar_month` | Calendar month to account for seasonality |
+| `inaugural_month` | Indicator of the inaugural sports betting month |
+| `inaugural_mobile_month` | Indicator of the inaugural mobile sports betting month |
+
+While our response variable is expressed on a per capita basis, we will retain population as a predictor to allow our models to capture potential nonlinear relationships between market size and betting activity per capita.
+
+Before fitting our predictive models, we will exclude Nevada and Washington, D.C., the negative handle observation in New York, and observations from March through July 2020.
+
 # Data Preparation for Modeling
 
+Based on the findings from our exploratory analysis, we will use monthly sports betting handle per capita as our response variable. By predicting handle on a per capita basis, we will be able to estimate sports betting activity across markets of different sizes.
+
+We will use unadjusted monthly handle per capita and include calendar month as a predictor, allowing our models to account for seasonality directly. We will also incorporate predictors associated with population, market maturity, regulatory market structure, distribution channels and inaugural months.
+
+We will not include revenue, taxes or promotions as predictors, given that these amounts would not necessarily be known when forecasting future sports betting handle.
+
+## Creating the Modeling Dataset
+
+```{r}
+# Create a separate dataset for our predictive models
+model_data <- sports_market |>
+
+  # Exclude Nevada and Washington, D.C.
+  filter(primary_model_include == TRUE) |>
+
+  # Exclude the negative handle observation
+  filter(!(state == "NY" & month == as.Date("2020-02-01"))) |>
+
+  # Exclude the initial COVID disruption period
+  filter(
+    !(month >= as.Date("2020-03-01") &
+      month <= as.Date("2020-07-01"))
+  ) |>
+
+  mutate(
+    # Assign -1 to observations where mobile betting
+    # has not yet been introduced
+    months_since_mobile_launch = if_else(
+      is.na(months_since_mobile_launch),
+      -1,
+      months_since_mobile_launch
+    ),
+
+    # Convert categorical predictors to factors
+    mobile_market_structure = factor(mobile_market_structure),
+    distribution_channel = factor(distribution_channel),
+    inaugural_month = factor(inaugural_month),
+    inaugural_mobile_month = factor(inaugural_mobile_month)
+  ) |>
+
+  # Retain our response variable, predictors and identifiers
+  select(
+    state,
+    month,
+    handle_per_capita,
+    population,
+    months_since_launch,
+    months_since_mobile_launch,
+    mobile_market_structure,
+    distribution_channel,
+    calendar_month,
+    inaugural_month,
+    inaugural_mobile_month
+  )
+
+# Examine the dimensions of our modeling dataset
+dim(model_data)
+
+# Examine the variables and their data types
+glimpse(model_data)
+
+# Count the number of states represented
+n_distinct(model_data$state)
+```
+
+## Checking for Missing Values and Duplicates
+
+```{r}
+# Count missing values for each variable
+model_data |>
+  summarise(
+    across(everything(), ~ sum(is.na(.x)))
+  ) |>
+
+  # Restructure the results for easier interpretation
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "missing_values"
+  ) |>
+
+  knitr::kable()
+
+# Check for duplicate state-month observations
+model_data |>
+  count(state, month) |>
+  filter(n > 1)
+```
+
+Our final modeling dataset consists of 2,123 monthly observations across 33 states, with eight predictors, one response variable and two identifiers. There are no missing values or duplicate state-month observations in our modeling dataset.
+
 # Training and Test Sets
+
+Given that one of our objectives is to forecast sports betting handle in states that have yet to launch sports betting, we will partition our dataset by state rather than randomly assigning individual monthly observations to our training and test datasets.
+
+We will aim for a 70/30 split, stratified by each state's most recent regulatory market structure. This will ensure that all four market structures are represented in both datasets and that no state appears in both datasets.
+
+## Stratifying by Regulatory Market Structure
+
+```{r}
+# Load tidymodels for predictive modeling
+library(tidymodels)
+
+# Identify the most recent regulatory market structure for each state
+state_strata <- model_data |>
+  group_by(state) |>
+  slice_max(
+    order_by = month,
+    n = 1,
+    with_ties = FALSE
+  ) |>
+  ungroup() |>
+  select(
+    state,
+    latest_market_structure = mobile_market_structure
+  ) |>
+  arrange(latest_market_structure, state)
+
+# Count the number of states in each market structure
+state_strata |>
+  count(latest_market_structure) |>
+  knitr::kable()
+```
+
+## Partitioning the Dataset
+
+```{r}
+# Set a seed to ensure reproducibility
+set.seed(558)
+
+# Randomly select training states within each market structure
+training_states <- state_strata |>
+  group_by(latest_market_structure) |>
+
+  # Randomly assign a unique ranking to each state
+  mutate(
+    random_order = sample.int(n())
+  ) |>
+
+  # Select 14 competitive states and three states
+  # from each of the remaining market structures
+  filter(
+    random_order <= if_else(
+      latest_market_structure == "Competitive",
+      14,
+      3
+    )
+  ) |>
+  ungroup() |>
+  select(state)
+
+# Retain all monthly observations for the selected training states
+sports_train <- model_data |>
+  semi_join(training_states, by = "state")
+
+# Assign all remaining states to the test dataset
+sports_test <- model_data |>
+  anti_join(training_states, by = "state")
+```
+
+## Verifying the Training and Test Sets
+
+```{r}
+# Summarize the composition of both datasets
+tibble(
+  dataset = c("Training", "Test"),
+  observations = c(
+    nrow(sports_train),
+    nrow(sports_test)
+  ),
+  number_of_states = c(
+    n_distinct(sports_train$state),
+    n_distinct(sports_test$state)
+  ),
+  percentage = c(
+    nrow(sports_train) / nrow(model_data) * 100,
+    nrow(sports_test) / nrow(model_data) * 100
+  )
+) |>
+  knitr::kable(digits = 2)
+```
+
+```{r}
+# Identify which states have been assigned to each dataset
+state_strata |>
+  mutate(
+    dataset = if_else(
+      state %in% training_states$state,
+      "Training",
+      "Test"
+    )
+  ) |>
+
+  # Group states by market structure and dataset
+  group_by(latest_market_structure, dataset) |>
+
+  summarise(
+    number_of_states = n(),
+
+    # Combine state abbreviations for display
+    states = paste(sort(state), collapse = ", "),
+    .groups = "drop"
+  ) |>
+  knitr::kable()
+
+# Verify that no states appear in both datasets
+intersect(sports_train$state, sports_test$state)
+```
+
+Our training dataset consists of 1,544 monthly observations across 23 states, while our test dataset consists of 579 monthly observations across 10 states.
+
+While our partition represents approximately a 70/30 split in terms of the number of states, the resulting split in monthly observations is approximately 73/27, given differences in the length of reporting histories across states.
+
+All four regulatory market structures are represented in both datasets, and no state appears in both datasets.
+
+## Model Evaluation Metrics
+
+We will use Root Mean Squared Error (RMSE) as our primary metric when tuning and comparing our predictive models. Given that our objective is to forecast sports betting handle, we want to place greater emphasis on penalizing larger prediction errors.
+
+We will also report Mean Absolute Error (MAE) and R-squared as supplementary measures of predictive performance.
+
+Both RMSE and MAE will be expressed in the same units as our response variable, dollars of monthly sports betting handle per capita.
+
+```{r}
+# Define the metrics used to evaluate our predictive models
+sports_metrics <- metric_set(rmse, mae, rsq)
+```
+
+## Five-Fold Cross-Validation
+
+We will use five-fold cross-validation to tune the hyperparameters of our regression tree and random forest models. Consistent with our approach to partitioning the training and test datasets, we will group observations by state when creating our cross-validation folds.
+
+This will ensure that observations associated with a particular state do not appear in both the analysis and assessment datasets within a given fold. Our test dataset will remain separate and will not be used during hyperparameter tuning.
+
+```{r}
+# Set a seed to ensure reproducibility
+set.seed(558)
+
+# Create five cross-validation folds using our training dataset
+# Keep all observations associated with each state together
+sports_folds <- group_vfold_cv(
+  sports_train,
+  group = state,
+  v = 5
+)
+
+# Examine the cross-validation folds
+sports_folds
+```
+
+### Verifying the Cross-Validation Folds
+
+```{r}
+# Examine the composition of each cross-validation fold
+fold_summary <- map2_dfr(
+  sports_folds$splits,
+  sports_folds$id,
+
+  function(split, id) {
+
+    # Extract the analysis and assessment datasets
+    analysis_data <- analysis(split)
+    assessment_data <- assessment(split)
+
+    # Summarize the composition of each fold
+    tibble(
+      fold = id,
+      analysis_observations = nrow(analysis_data),
+      assessment_observations = nrow(assessment_data),
+      analysis_states = n_distinct(analysis_data$state),
+      assessment_states = n_distinct(assessment_data$state),
+
+      # Verify that no states appear in both datasets
+      overlapping_states = length(
+        intersect(
+          analysis_data$state,
+          assessment_data$state
+        )
+      ),
+
+      # Count market structures in the analysis dataset
+      analysis_structures = n_distinct(
+        analysis_data$mobile_market_structure
+      )
+    )
+  }
+)
+
+# Display the composition of each fold
+knitr::kable(fold_summary)
+```
+
+Our five-fold cross-validation procedure resulted in analysis datasets containing 18 or 19 states and assessment datasets containing four or five states. All four regulatory market structures are represented in each analysis dataset, and no state appears in both the analysis and assessment datasets within a given fold.
+
+## Creating our Recipe
+
+We will use the same response variable and predictors for both our regression tree and random forest models. This will allow us to compare the predictive performance of the two modeling approaches using the same set of predictors.
+
+Given that tree-based models can accommodate nonlinear relationships and interactions between predictors, we do not need to explicitly specify interaction terms. Additionally, we do not need to standardize our numeric predictors or create dummy variables, as our selected model engines can accommodate categorical predictors directly.
+
+```{r}
+# Define a recipe for our predictive models
+sports_rec <- recipe(
+  handle_per_capita ~
+    population +
+    months_since_launch +
+    months_since_mobile_launch +
+    mobile_market_structure +
+    distribution_channel +
+    calendar_month +
+    inaugural_month +
+    inaugural_mobile_month,
+  data = sports_train
+)
+
+# Examine our recipe
+sports_rec
+
+# Examine the role of each variable in our recipe
+summary(sports_rec) |>
+  knitr::kable()
+```
 
 # Regression Tree
 
