@@ -159,5 +159,103 @@
     "title": "Forecasting U.S. Sports Betting Handle",
     "section": "Creating our Recipe",
     "text": "Creating our Recipe\nWe will use the same response variable and predictors for both our regression tree and random forest models. This will allow us to compare the predictive performance of the two modeling approaches using the same set of predictors.\nGiven that tree-based models can accommodate nonlinear relationships and interactions between predictors, we do not need to explicitly specify interaction terms. Additionally, we do not need to standardize our numeric predictors or create dummy variables, as our selected model engines can accommodate categorical predictors directly.\n\n# Define a recipe for our predictive models\nsports_rec &lt;- recipe(\n  handle_per_capita ~\n    population +\n    months_since_launch +\n    months_since_mobile_launch +\n    mobile_market_structure +\n    distribution_channel +\n    calendar_month +\n    inaugural_month +\n    inaugural_mobile_month,\n  data = sports_train\n)\n\n# Examine our recipe\nsports_rec\n\n# Examine the role of each variable in our recipe\nsummary(sports_rec) |&gt;\n  knitr::kable()\n\n\n\n\n\n\n\n\n\n\nvariable\ntype\nrole\nsource\n\n\n\n\npopulation\ndouble , numeric\npredictor\noriginal\n\n\nmonths_since_launch\ndouble , numeric\npredictor\noriginal\n\n\nmonths_since_mobile_launch\ndouble , numeric\npredictor\noriginal\n\n\nmobile_market_structure\nfactor , unordered, nominal\npredictor\noriginal\n\n\ndistribution_channel\nfactor , unordered, nominal\npredictor\noriginal\n\n\ncalendar_month\nfactor , unordered, nominal\npredictor\noriginal\n\n\ninaugural_month\nfactor , unordered, nominal\npredictor\noriginal\n\n\ninaugural_mobile_month\nfactor , unordered, nominal\npredictor\noriginal\n\n\nhandle_per_capita\ndouble , numeric\noutcome\noriginal"
+  },
+  {
+    "objectID": "index.html#defining-our-regression-tree-model",
+    "href": "index.html#defining-our-regression-tree-model",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Defining our Regression Tree Model",
+    "text": "Defining our Regression Tree Model\n\n# Define our regression tree model\ntree_mod &lt;- decision_tree(\n  tree_depth = tune(),\n  min_n = 20,\n  cost_complexity = tune()\n) |&gt;\n\n  # Specify the engine used to fit the model\n  set_engine(\"rpart\") |&gt;\n\n  # Specify that we are predicting a numeric response\n  set_mode(\"regression\")\n\n# Examine our model specification\ntree_mod\n\nDecision Tree Model Specification (regression)\n\nMain Arguments:\n  cost_complexity = tune()\n  tree_depth = tune()\n  min_n = 20\n\nComputational engine: rpart \n\n\nWe will tune two parameters in our regression tree:\n\nTree depth: Controls the maximum depth of the tree.\nCost complexity: Controls the penalty associated with increasing tree complexity. Higher values generally result in simpler trees.\n\nWe will keep the minimum number of observations required for further splitting fixed at 20."
+  },
+  {
+    "objectID": "index.html#creating-our-regression-tree-workflow",
+    "href": "index.html#creating-our-regression-tree-workflow",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Creating our Regression Tree Workflow",
+    "text": "Creating our Regression Tree Workflow\n\n# Combine our recipe and regression tree model\ntree_wkf &lt;- workflow() |&gt;\n  add_recipe(sports_rec) |&gt;\n  add_model(tree_mod)"
+  },
+  {
+    "objectID": "index.html#creating-our-tuning-grid",
+    "href": "index.html#creating-our-tuning-grid",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Creating our Tuning Grid",
+    "text": "Creating our Tuning Grid\nWe will consider different combinations of tree depth and cost complexity. By varying these parameters, we hope to identify an appropriate level of tree complexity that balances predictive performance and the risk of overfitting.\n\n# Create our own grid of tuning parameters\ntree_grid &lt;- expand.grid(\n  tree_depth = c(2, 4, 6, 8, 10, 12),\n  cost_complexity = c(0.00001, 0.0001, 0.001, 0.01, 0.1)\n)\n\n# Count the number of tuning parameter combinations\nnrow(tree_grid)\n\n[1] 30\n\n\nOur tuning grid consists of 30 combinations of tuning parameters, each of which will be evaluated using five-fold cross-validation."
+  },
+  {
+    "objectID": "index.html#tuning-our-regression-tree",
+    "href": "index.html#tuning-our-regression-tree",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Tuning our Regression Tree",
+    "text": "Tuning our Regression Tree\nWe will evaluate each combination of tuning parameters using our five cross-validation folds and compare their predictive performance using RMSE, MAE and R-squared.\n\n# Set a seed to ensure reproducibility\nset.seed(558)\n\n# Fit our regression tree workflow across the CV folds\n# using our specified tuning grid\ntree_fits &lt;- tree_wkf |&gt;\n  tune_grid(\n    resamples = sports_folds,\n    grid = tree_grid,\n    metrics = sports_metrics\n  )\n\n# Examine the cross-validation results\ntree_fits\n\n# Tuning results\n# Group 5-fold cross-validation \n# A tibble: 5 × 4\n  splits             id        .metrics          .notes          \n  &lt;list&gt;             &lt;chr&gt;     &lt;list&gt;            &lt;list&gt;          \n1 &lt;split [1196/348]&gt; Resample1 &lt;tibble [90 × 6]&gt; &lt;tibble [0 × 4]&gt;\n2 &lt;split [1206/338]&gt; Resample2 &lt;tibble [90 × 6]&gt; &lt;tibble [6 × 4]&gt;\n3 &lt;split [1241/303]&gt; Resample3 &lt;tibble [90 × 6]&gt; &lt;tibble [0 × 4]&gt;\n4 &lt;split [1272/272]&gt; Resample4 &lt;tibble [90 × 6]&gt; &lt;tibble [0 × 4]&gt;\n5 &lt;split [1261/283]&gt; Resample5 &lt;tibble [90 × 6]&gt; &lt;tibble [6 × 4]&gt;\n\nThere were issues with some computations:\n\n  - Warning(s) x12: A correlation computation is required, but `estimate` is constant...\n\nRun `show_notes(.Last.tune.result)` for more information."
+  },
+  {
+    "objectID": "index.html#evaluating-the-tuning-results",
+    "href": "index.html#evaluating-the-tuning-results",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Evaluating the Tuning Results",
+    "text": "Evaluating the Tuning Results\n\n# Collect the performance metrics across the CV folds\ntree_fits |&gt;\n  collect_metrics() |&gt;\n\n  # Retain our primary evaluation metric\n  filter(.metric == \"rmse\") |&gt;\n\n  # Arrange tuning combinations from lowest to highest RMSE\n  arrange(mean) |&gt;\n\n  # Retain the relevant columns\n  select(\n    tree_depth,\n    cost_complexity,\n    mean,\n    std_err\n  ) |&gt;\n\n  # Display the ten best combinations\n  slice_head(n = 10) |&gt;\n  knitr::kable(digits = 5)\n\n\n\n\ntree_depth\ncost_complexity\nmean\nstd_err\n\n\n\n\n8\n1e-04\n22.93652\n3.63775\n\n\n8\n1e-05\n22.93789\n3.63235\n\n\n10\n1e-04\n23.07955\n3.58052\n\n\n12\n1e-04\n23.07955\n3.58052\n\n\n10\n1e-05\n23.08684\n3.57295\n\n\n12\n1e-05\n23.08684\n3.57295\n\n\n8\n1e-03\n23.10056\n3.65345\n\n\n10\n1e-03\n23.21902\n3.55741\n\n\n12\n1e-03\n23.21902\n3.55741\n\n\n4\n1e-03\n23.60003\n3.91596\n\n\n\n\n\nOf the 30 combinations of tuning parameters evaluated, the lowest mean RMSE was approximately 22.94, corresponding to a tree depth of eight and a cost complexity parameter of 0.0001. However, several combinations produced relatively similar results.\nTo better visualize the relationship between our tuning parameters and predictive performance, we will plot the mean RMSE for each combination.\n\n# Visualize the relationship between our tuning parameters\n# and cross-validation performance\ntree_fits |&gt;\n  collect_metrics() |&gt;\n\n  # Retain our primary evaluation metric\n  filter(.metric == \"rmse\") |&gt;\n\n  # Convert tree depth to a categorical variable for visualization\n  mutate(tree_depth = factor(tree_depth)) |&gt;\n\n  ggplot(aes(\n    x = cost_complexity,\n    y = mean,\n    color = tree_depth\n  )) +\n\n  geom_line(linewidth = 1) +\n  geom_point(size = 2) +\n\n  # Use a logarithmic scale for cost complexity\n  scale_x_log10(\n    breaks = sort(unique(tree_grid$cost_complexity)),\n    labels = scales::label_number()\n  ) +\n\n  labs(\n    title = \"Regression Tree Tuning Results\",\n    subtitle = \"Five-Fold Cross-Validation\",\n    x = \"Cost Complexity\",\n    y = \"Mean RMSE\",\n    color = \"Tree Depth\"\n  ) +\n\n  theme_minimal()\n\n\n\n\n\n\n\n\nWe observe that relatively shallow trees generally exhibit higher RMSE values, while increasing tree depth beyond eight does not improve predictive performance. We also observe an increase in RMSE at higher values of the cost complexity parameter.\nThese results illustrate the importance of identifying an appropriate level of tree complexity rather than simply increasing the number of potential splits."
+  },
+  {
+    "objectID": "index.html#selecting-the-best-regression-tree",
+    "href": "index.html#selecting-the-best-regression-tree",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Selecting the Best Regression Tree",
+    "text": "Selecting the Best Regression Tree\nHaving evaluated 30 combinations of tuning parameters using five-fold cross-validation, we will select the combination that resulted in the lowest mean RMSE.\n\n# Identify the best combination of tuning parameters\ntree_best_params &lt;- select_best(\n  tree_fits,\n  metric = \"rmse\"\n)\n\n# Display the selected tuning parameters\ntree_best_params\n\n# A tibble: 1 × 3\n  cost_complexity tree_depth .config         \n            &lt;dbl&gt;      &lt;dbl&gt; &lt;chr&gt;           \n1          0.0001          8 pre0_mod10_post0\n\n\nThe combination of tuning parameters that resulted in the lowest mean RMSE was a tree depth of eight and a cost complexity parameter of 0.0001. This combination resulted in a mean cross-validation RMSE of approximately $22.94 in monthly handle per capita."
+  },
+  {
+    "objectID": "index.html#finalizing-our-regression-tree-workflow",
+    "href": "index.html#finalizing-our-regression-tree-workflow",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Finalizing our Regression Tree Workflow",
+    "text": "Finalizing our Regression Tree Workflow\n\n# Finalize our regression tree workflow using\n# the best combination of tuning parameters\ntree_final_wkf &lt;- tree_wkf |&gt;\n  finalize_workflow(tree_best_params)\n\n# Examine our finalized workflow\ntree_final_wkf\n\n══ Workflow ════════════════════════════════════════════════════════════════════\nPreprocessor: Recipe\nModel: decision_tree()\n\n── Preprocessor ────────────────────────────────────────────────────────────────\n0 Recipe Steps\n\n── Model ───────────────────────────────────────────────────────────────────────\nDecision Tree Model Specification (regression)\n\nMain Arguments:\n  cost_complexity = 1e-04\n  tree_depth = 8\n  min_n = 20\n\nComputational engine: rpart \n\n\nHaving identified the best combination of tuning parameters for our regression tree, we will retain this finalized workflow for subsequent evaluation on our test dataset."
+  },
+  {
+    "objectID": "index.html#defining-our-random-forest-model",
+    "href": "index.html#defining-our-random-forest-model",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Defining our Random Forest Model",
+    "text": "Defining our Random Forest Model\n\n# Define our random forest model\nrf_mod &lt;- rand_forest(\n  mtry = tune(),\n  trees = 500,\n  min_n = 20\n) |&gt;\n\n  # Specify the engine used to fit the model\n  set_engine(\"ranger\") |&gt;\n\n  # Specify that we are predicting a numeric response\n  set_mode(\"regression\")\n\n# Examine our model specification\nrf_mod\n\nRandom Forest Model Specification (regression)\n\nMain Arguments:\n  mtry = tune()\n  trees = 500\n  min_n = 20\n\nComputational engine: ranger"
+  },
+  {
+    "objectID": "index.html#creating-our-random-forest-workflow",
+    "href": "index.html#creating-our-random-forest-workflow",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Creating our Random Forest Workflow",
+    "text": "Creating our Random Forest Workflow\n\n# Combine our existing recipe and random forest model\nrf_wkf &lt;- workflow() |&gt;\n  add_recipe(sports_rec) |&gt;\n  add_model(rf_mod)"
+  },
+  {
+    "objectID": "index.html#creating-our-random-forest-tuning-grid",
+    "href": "index.html#creating-our-random-forest-tuning-grid",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Creating our Random Forest Tuning Grid",
+    "text": "Creating our Random Forest Tuning Grid\nGiven that our model includes eight predictors, we will evaluate all possible values of mtry, ranging from one to eight. We will keep the number of trees fixed at 500 and min_n fixed at 20.\nWhen mtry is equal to eight, all predictors are considered at each split, which corresponds to bagging.\nBy evaluating all eight possible values, we can determine whether considering a smaller subset of predictors at each split improves predictive performance.\n\n# Create our own grid of tuning parameters\nrf_grid &lt;- expand.grid(\n  mtry = 1:8\n)\n\n# Count the number of tuning parameter combinations\nnrow(rf_grid)\n\n[1] 8"
+  },
+  {
+    "objectID": "index.html#tuning-our-random-forest",
+    "href": "index.html#tuning-our-random-forest",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Tuning our Random Forest",
+    "text": "Tuning our Random Forest\nWe will use the same five cross-validation folds and evaluation metrics that we used for our regression tree. This will allow us to compare the predictive performance of the two modeling approaches under consistent conditions.\n\n# Set a seed to ensure reproducibility\nset.seed(558)\n\n# Fit our random forest workflow across the CV folds\n# using our specified tuning grid\nrf_fits &lt;- rf_wkf |&gt;\n  tune_grid(\n    resamples = sports_folds,\n    grid = rf_grid,\n    metrics = sports_metrics\n  )\n\n# Examine the cross-validation results\nrf_fits\n\n# Tuning results\n# Group 5-fold cross-validation \n# A tibble: 5 × 4\n  splits             id        .metrics          .notes          \n  &lt;list&gt;             &lt;chr&gt;     &lt;list&gt;            &lt;list&gt;          \n1 &lt;split [1196/348]&gt; Resample1 &lt;tibble [24 × 5]&gt; &lt;tibble [0 × 4]&gt;\n2 &lt;split [1206/338]&gt; Resample2 &lt;tibble [24 × 5]&gt; &lt;tibble [0 × 4]&gt;\n3 &lt;split [1241/303]&gt; Resample3 &lt;tibble [24 × 5]&gt; &lt;tibble [0 × 4]&gt;\n4 &lt;split [1272/272]&gt; Resample4 &lt;tibble [24 × 5]&gt; &lt;tibble [0 × 4]&gt;\n5 &lt;split [1261/283]&gt; Resample5 &lt;tibble [24 × 5]&gt; &lt;tibble [0 × 4]&gt;"
+  },
+  {
+    "objectID": "index.html#evaluating-the-tuning-results-1",
+    "href": "index.html#evaluating-the-tuning-results-1",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Evaluating the Tuning Results",
+    "text": "Evaluating the Tuning Results\n\n# Collect the performance metrics across the CV folds\nrf_fits |&gt;\n  collect_metrics() |&gt;\n\n  # Retain our primary evaluation metric\n  filter(.metric == \"rmse\") |&gt;\n\n  # Arrange tuning combinations from lowest to highest RMSE\n  arrange(mean) |&gt;\n\n  # Retain the relevant columns\n  select(\n    mtry,\n    mean,\n    std_err\n  ) |&gt;\n  knitr::kable(digits = 4)\n\n\n\n\nmtry\nmean\nstd_err\n\n\n\n\n3\n19.4906\n2.6357\n\n\n2\n19.7098\n2.3764\n\n\n4\n20.2153\n2.9853\n\n\n5\n20.7797\n3.2291\n\n\n6\n21.4044\n3.4239\n\n\n1\n21.5144\n2.2236\n\n\n7\n21.8064\n3.5203\n\n\n8\n22.1672\n3.6264\n\n\n\n\n\nOf the eight values of mtry evaluated, the lowest mean RMSE was approximately 19.49, corresponding to an mtry of three. Interestingly, all eight values of mtry resulted in a lower mean RMSE than our best regression tree.\n\n# Retrieve the lowest regression tree RMSE for comparison\ntree_best_rmse &lt;- tree_fits |&gt;\n  collect_metrics() |&gt;\n  filter(.metric == \"rmse\") |&gt;\n  summarise(best_rmse = min(mean)) |&gt;\n  pull(best_rmse)\n\n# Visualize the relationship between mtry\n# and cross-validation performance\nrf_fits |&gt;\n  collect_metrics() |&gt;\n\n  # Retain our primary evaluation metric\n  filter(.metric == \"rmse\") |&gt;\n\n  ggplot(aes(\n    x = mtry,\n    y = mean\n  )) +\n\n  geom_line(color = \"steelblue\", linewidth = 1) +\n  geom_point(color = \"steelblue\", size = 3) +\n\n  # Include the best regression tree RMSE for comparison\n  geom_hline(\n    yintercept = tree_best_rmse,\n    linetype = \"dashed\",\n    color = \"red\"\n  ) +\n\n  # Display all eight values of mtry\n  scale_x_continuous(breaks = 1:8) +\n\n  labs(\n    title = \"Random Forest Tuning Results\",\n    subtitle = \"Five-Fold Cross-Validation\",\n    x = \"mtry\",\n    y = \"Mean RMSE\",\n    caption = \"Red dashed line represents the best regression tree RMSE\"\n  ) +\n\n  theme_minimal()\n\n\n\n\n\n\n\n\nWe observe that mean RMSE decreases as mtry increases from one to three, before gradually increasing as more predictors are considered at each split. These results illustrate the potential benefits of random forests over bagging.\nAdditionally, all eight values of mtry resulted in better cross-validation performance than our best regression tree, as illustrated by the red dashed line."
+  },
+  {
+    "objectID": "index.html#selecting-the-best-random-forest",
+    "href": "index.html#selecting-the-best-random-forest",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Selecting the Best Random Forest",
+    "text": "Selecting the Best Random Forest\nHaving evaluated all eight possible values of mtry using five-fold cross-validation, we will select the value that resulted in the lowest mean RMSE.\n\n# Identify the best tuning parameter\nrf_best_params &lt;- select_best(\n  rf_fits,\n  metric = \"rmse\"\n)\n\n# Display the selected tuning parameter\nrf_best_params\n\n# A tibble: 1 × 2\n   mtry .config        \n  &lt;int&gt; &lt;chr&gt;          \n1     3 pre0_mod3_post0\n\n\nThe lowest mean cross-validation RMSE was approximately $19.49 in monthly handle per capita, corresponding to an mtry of three."
+  },
+  {
+    "objectID": "index.html#finalizing-our-random-forest-workflow",
+    "href": "index.html#finalizing-our-random-forest-workflow",
+    "title": "Forecasting U.S. Sports Betting Handle",
+    "section": "Finalizing our Random Forest Workflow",
+    "text": "Finalizing our Random Forest Workflow\n\n# Finalize our random forest workflow using\n# the best tuning parameter\nrf_final_wkf &lt;- rf_wkf |&gt;\n  finalize_workflow(rf_best_params)\n\n# Examine our finalized workflow\nrf_final_wkf\n\n══ Workflow ════════════════════════════════════════════════════════════════════\nPreprocessor: Recipe\nModel: rand_forest()\n\n── Preprocessor ────────────────────────────────────────────────────────────────\n0 Recipe Steps\n\n── Model ───────────────────────────────────────────────────────────────────────\nRandom Forest Model Specification (regression)\n\nMain Arguments:\n  mtry = 3\n  trees = 500\n  min_n = 20\n\nComputational engine: ranger \n\n\nHaving identified the best tuning parameters for both our regression tree and random forest, we will now evaluate their predictive performance on our test dataset."
   }
 ]

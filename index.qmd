@@ -1628,7 +1628,375 @@ summary(sports_rec) |>
 
 # Regression Tree
 
+A regression tree is a predictive model that recursively partitions the predictor space into smaller regions based on the values of the predictors. At each split, the model attempts to reduce the variability of the response variable within the resulting regions. The prediction for an observation is generally the mean of the response variable among the training observations in its terminal node.
+
+One advantage of regression trees is their ability to account for nonlinear relationships and interactions between predictors without explicitly specifying these relationships. This is particularly relevant to our analysis given the nonlinear relationship we observed between market maturity and sports betting activity, as well as the differences in growth patterns across regulatory market structures.
+
+However, regression trees can be susceptible to overfitting. We will therefore use five-fold cross-validation to determine an appropriate level of tree complexity.
+
+## Defining our Regression Tree Model
+
+```{r}
+# Define our regression tree model
+tree_mod <- decision_tree(
+  tree_depth = tune(),
+  min_n = 20,
+  cost_complexity = tune()
+) |>
+
+  # Specify the engine used to fit the model
+  set_engine("rpart") |>
+
+  # Specify that we are predicting a numeric response
+  set_mode("regression")
+
+# Examine our model specification
+tree_mod
+```
+
+We will tune two parameters in our regression tree:
+
+- **Tree depth:** Controls the maximum depth of the tree.
+- **Cost complexity:** Controls the penalty associated with increasing tree complexity. Higher values generally result in simpler trees.
+
+We will keep the minimum number of observations required for further splitting fixed at 20.
+
+## Creating our Regression Tree Workflow
+
+```{r}
+# Combine our recipe and regression tree model
+tree_wkf <- workflow() |>
+  add_recipe(sports_rec) |>
+  add_model(tree_mod)
+```
+
+## Creating our Tuning Grid
+
+We will consider different combinations of tree depth and cost complexity. By varying these parameters, we hope to identify an appropriate level of tree complexity that balances predictive performance and the risk of overfitting.
+
+```{r}
+# Create our own grid of tuning parameters
+tree_grid <- expand.grid(
+  tree_depth = c(2, 4, 6, 8, 10, 12),
+  cost_complexity = c(0.00001, 0.0001, 0.001, 0.01, 0.1)
+)
+
+# Count the number of tuning parameter combinations
+nrow(tree_grid)
+```
+
+Our tuning grid consists of 30 combinations of tuning parameters, each of which will be evaluated using five-fold cross-validation.
+
+## Tuning our Regression Tree
+
+We will evaluate each combination of tuning parameters using our five cross-validation folds and compare their predictive performance using RMSE, MAE and R-squared.
+
+```{r}
+# Set a seed to ensure reproducibility
+set.seed(558)
+
+# Fit our regression tree workflow across the CV folds
+# using our specified tuning grid
+tree_fits <- tree_wkf |>
+  tune_grid(
+    resamples = sports_folds,
+    grid = tree_grid,
+    metrics = sports_metrics
+  )
+
+# Examine the cross-validation results
+tree_fits
+```
+
+## Evaluating the Tuning Results
+
+```{r}
+# Collect the performance metrics across the CV folds
+tree_fits |>
+  collect_metrics() |>
+
+  # Retain our primary evaluation metric
+  filter(.metric == "rmse") |>
+
+  # Arrange tuning combinations from lowest to highest RMSE
+  arrange(mean) |>
+
+  # Retain the relevant columns
+  select(
+    tree_depth,
+    cost_complexity,
+    mean,
+    std_err
+  ) |>
+
+  # Display the ten best combinations
+  slice_head(n = 10) |>
+  knitr::kable(digits = 5)
+```
+
+Of the 30 combinations of tuning parameters evaluated, the lowest mean RMSE was approximately 22.94, corresponding to a tree depth of eight and a cost complexity parameter of 0.0001. However, several combinations produced relatively similar results.
+
+To better visualize the relationship between our tuning parameters and predictive performance, we will plot the mean RMSE for each combination.
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Visualize the relationship between our tuning parameters
+# and cross-validation performance
+tree_fits |>
+  collect_metrics() |>
+
+  # Retain our primary evaluation metric
+  filter(.metric == "rmse") |>
+
+  # Convert tree depth to a categorical variable for visualization
+  mutate(tree_depth = factor(tree_depth)) |>
+
+  ggplot(aes(
+    x = cost_complexity,
+    y = mean,
+    color = tree_depth
+  )) +
+
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+
+  # Use a logarithmic scale for cost complexity
+  scale_x_log10(
+    breaks = sort(unique(tree_grid$cost_complexity)),
+    labels = scales::label_number()
+  ) +
+
+  labs(
+    title = "Regression Tree Tuning Results",
+    subtitle = "Five-Fold Cross-Validation",
+    x = "Cost Complexity",
+    y = "Mean RMSE",
+    color = "Tree Depth"
+  ) +
+
+  theme_minimal()
+```
+
+We observe that relatively shallow trees generally exhibit higher RMSE values, while increasing tree depth beyond eight does not improve predictive performance. We also observe an increase in RMSE at higher values of the cost complexity parameter.
+
+These results illustrate the importance of identifying an appropriate level of tree complexity rather than simply increasing the number of potential splits.
+
+## Selecting the Best Regression Tree
+
+Having evaluated 30 combinations of tuning parameters using five-fold cross-validation, we will select the combination that resulted in the lowest mean RMSE.
+
+```{r}
+# Identify the best combination of tuning parameters
+tree_best_params <- select_best(
+  tree_fits,
+  metric = "rmse"
+)
+
+# Display the selected tuning parameters
+tree_best_params
+```
+
+The combination of tuning parameters that resulted in the lowest mean RMSE was a tree depth of eight and a cost complexity parameter of 0.0001. This combination resulted in a mean cross-validation RMSE of approximately $22.94 in monthly handle per capita.
+
+## Finalizing our Regression Tree Workflow
+
+```{r}
+# Finalize our regression tree workflow using
+# the best combination of tuning parameters
+tree_final_wkf <- tree_wkf |>
+  finalize_workflow(tree_best_params)
+
+# Examine our finalized workflow
+tree_final_wkf
+```
+
+Having identified the best combination of tuning parameters for our regression tree, we will retain this finalized workflow for subsequent evaluation on our test dataset.
+
 # Random Forest
+
+One of the limitations of regression trees is that they can exhibit high variance, meaning that relatively small changes in the training data can result in substantially different trees.
+
+A random forest attempts to address this limitation by building multiple trees using bootstrap samples of the training data and averaging their predictions. This approach builds upon the concept of bagging, or bootstrap aggregation.
+
+The main difference between bagging and random forests is that random forests consider only a randomly selected subset of predictors at each split. This reduces the likelihood that the same dominant predictors will be used in the same manner across all trees, thereby reducing the correlation between individual trees.
+
+By reducing the correlation between trees, we hope to achieve a greater reduction in variance and improve predictive performance relative to our individual regression tree.
+
+## Defining our Random Forest Model
+
+```{r}
+# Define our random forest model
+rf_mod <- rand_forest(
+  mtry = tune(),
+  trees = 500,
+  min_n = 20
+) |>
+
+  # Specify the engine used to fit the model
+  set_engine("ranger") |>
+
+  # Specify that we are predicting a numeric response
+  set_mode("regression")
+
+# Examine our model specification
+rf_mod
+```
+
+## Creating our Random Forest Workflow
+
+```{r}
+# Combine our existing recipe and random forest model
+rf_wkf <- workflow() |>
+  add_recipe(sports_rec) |>
+  add_model(rf_mod)
+```
+
+## Creating our Random Forest Tuning Grid
+
+Given that our model includes eight predictors, we will evaluate all possible values of mtry, ranging from one to eight. We will keep the number of trees fixed at 500 and min_n fixed at 20.
+
+When mtry is equal to eight, all predictors are considered at each split, which corresponds to bagging.
+
+By evaluating all eight possible values, we can determine whether considering a smaller subset of predictors at each split improves predictive performance.
+
+```{r}
+# Create our own grid of tuning parameters
+rf_grid <- expand.grid(
+  mtry = 1:8
+)
+
+# Count the number of tuning parameter combinations
+nrow(rf_grid)
+```
+## Tuning our Random Forest
+
+We will use the same five cross-validation folds and evaluation metrics that we used for our regression tree. This will allow us to compare the predictive performance of the two modeling approaches under consistent conditions.
+
+```{r}
+# Set a seed to ensure reproducibility
+set.seed(558)
+
+# Fit our random forest workflow across the CV folds
+# using our specified tuning grid
+rf_fits <- rf_wkf |>
+  tune_grid(
+    resamples = sports_folds,
+    grid = rf_grid,
+    metrics = sports_metrics
+  )
+
+# Examine the cross-validation results
+rf_fits
+```
+
+## Evaluating the Tuning Results
+
+```{r}
+# Collect the performance metrics across the CV folds
+rf_fits |>
+  collect_metrics() |>
+
+  # Retain our primary evaluation metric
+  filter(.metric == "rmse") |>
+
+  # Arrange tuning combinations from lowest to highest RMSE
+  arrange(mean) |>
+
+  # Retain the relevant columns
+  select(
+    mtry,
+    mean,
+    std_err
+  ) |>
+  knitr::kable(digits = 4)
+```
+
+Of the eight values of mtry evaluated, the lowest mean RMSE was approximately 19.49, corresponding to an mtry of three. Interestingly, all eight values of mtry resulted in a lower mean RMSE than our best regression tree.
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Retrieve the lowest regression tree RMSE for comparison
+tree_best_rmse <- tree_fits |>
+  collect_metrics() |>
+  filter(.metric == "rmse") |>
+  summarise(best_rmse = min(mean)) |>
+  pull(best_rmse)
+
+# Visualize the relationship between mtry
+# and cross-validation performance
+rf_fits |>
+  collect_metrics() |>
+
+  # Retain our primary evaluation metric
+  filter(.metric == "rmse") |>
+
+  ggplot(aes(
+    x = mtry,
+    y = mean
+  )) +
+
+  geom_line(color = "steelblue", linewidth = 1) +
+  geom_point(color = "steelblue", size = 3) +
+
+  # Include the best regression tree RMSE for comparison
+  geom_hline(
+    yintercept = tree_best_rmse,
+    linetype = "dashed",
+    color = "red"
+  ) +
+
+  # Display all eight values of mtry
+  scale_x_continuous(breaks = 1:8) +
+
+  labs(
+    title = "Random Forest Tuning Results",
+    subtitle = "Five-Fold Cross-Validation",
+    x = "mtry",
+    y = "Mean RMSE",
+    caption = "Red dashed line represents the best regression tree RMSE"
+  ) +
+
+  theme_minimal()
+```
+
+We observe that mean RMSE decreases as mtry increases from one to three, before gradually increasing as more predictors are considered at each split. These results illustrate the potential benefits of random forests over bagging.
+
+Additionally, all eight values of mtry resulted in better cross-validation performance than our best regression tree, as illustrated by the red dashed line.
+
+## Selecting the Best Random Forest
+
+Having evaluated all eight possible values of mtry using five-fold cross-validation, we will select the value that resulted in the lowest mean RMSE.
+
+```{r}
+# Identify the best tuning parameter
+rf_best_params <- select_best(
+  rf_fits,
+  metric = "rmse"
+)
+
+# Display the selected tuning parameter
+rf_best_params
+```
+
+The lowest mean cross-validation RMSE was approximately $19.49 in monthly handle per capita, corresponding to an mtry of three.
+
+## Finalizing our Random Forest Workflow
+
+```{r}
+# Finalize our random forest workflow using
+# the best tuning parameter
+rf_final_wkf <- rf_wkf |>
+  finalize_workflow(rf_best_params)
+
+# Examine our finalized workflow
+rf_final_wkf
+```
+
+Having identified the best tuning parameters for both our regression tree and random forest, we will now evaluate their predictive performance on our test dataset.
 
 # Model Evaluation and Selection
 
