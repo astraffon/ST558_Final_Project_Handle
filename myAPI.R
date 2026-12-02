@@ -1,5 +1,7 @@
 library(plumber)
-library(tidymodels)
+library(workflows)
+library(recipes)
+library(parsnip)
 library(ranger)
 
 # Read in our final fitted model and modeling dataset
