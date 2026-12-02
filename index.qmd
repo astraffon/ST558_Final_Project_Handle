@@ -1998,12 +1998,886 @@ rf_final_wkf
 
 Having identified the best tuning parameters for both our regression tree and random forest, we will now evaluate their predictive performance on our test dataset.
 
-# Model Evaluation and Selection
+# Final Model Selection
 
-# Forecasting Applications
+Having identified the best combination of tuning parameters for each family of models using five-fold cross-validation, we will now fit both models to our entire training dataset and evaluate their predictive performance on our independent test dataset.
+
+Although our random forest exhibited better cross-validation performance, our final model selection will be based on predictive performance on the test dataset.
+
+## Preparing our Training and Test Split
+
+```{r}
+# Create a split object using our existing training and test datasets
+# Preserve our original stratified partition by state
+sports_split <- make_splits(
+  sports_train,
+  assessment = sports_test
+)
+
+# Examine our split object
+sports_split
+```
+
+## Fitting and Evaluating our Regression Tree
+
+```{r}
+# Fit our finalized regression tree to the entire training dataset
+# and evaluate its performance on the test dataset
+tree_final_fit <- tree_final_wkf |>
+  last_fit(
+    split = sports_split,
+    metrics = sports_metrics
+  )
+```
+
+## Fitting and Evaluating our Random Forest
+
+```{r}
+# Set a seed to ensure reproducibility
+set.seed(558)
+
+# Fit our finalized random forest to the entire training dataset
+# and evaluate its performance on the test dataset
+rf_final_fit <- rf_final_wkf |>
+  last_fit(
+    split = sports_split,
+    metrics = sports_metrics
+  )
+```
+
+## Comparing our Models
+
+```{r}
+# Combine the test set performance metrics for both models
+model_comparison <- bind_rows(
+  tree_final_fit |>
+    collect_metrics() |>
+    mutate(model = "Regression Tree"),
+
+  rf_final_fit |>
+    collect_metrics() |>
+    mutate(model = "Random Forest")
+) |>
+
+  # Retain the relevant columns
+  select(model, .metric, .estimate) |>
+
+  # Reshape the data to facilitate comparison
+  pivot_wider(
+    names_from = .metric,
+    values_from = .estimate
+  ) |>
+
+  # Arrange models from lowest to highest RMSE
+  arrange(rmse)
+
+# Display our model comparison
+knitr::kable(model_comparison, digits = 4)
+```
+
+The random forest outperformed our regression tree across all three evaluation metrics on the independent test dataset. In terms of our primary evaluation metric, the random forest resulted in an approximately 13.88% reduction in RMSE relative to the regression tree.
+
+However, both models exhibited higher RMSE values on the test dataset than during cross-validation. Given that our test dataset consists of states that were not included in the training dataset, these results highlight some of the challenges associated with forecasting sports betting activity in previously unseen markets.
+
+Based on these results, we will select the random forest as our final model.
+
+## Fitting our Final Model
+
+Having selected the random forest as our final model, we will now fit the finalized random forest workflow to our entire modeling dataset of 2,123 observations across 33 states.
+
+```{r}
+# Set a seed to ensure reproducibility
+set.seed(558)
+
+# Fit our selected random forest model to the entire dataset
+final_model <- rf_final_wkf |>
+  fit(data = model_data)
+
+# Examine our final fitted model
+final_model
+```
+
+Our final random forest consists of 500 trees and considers three randomly selected predictors at each split. While the final model exhibits an out-of-bag R-squared of approximately 0.857, we place greater emphasis on the results obtained from our independent test dataset when assessing the model's ability to forecast sports betting activity in previously unseen markets.
+
+# Forecasting Sports Betting Handle
+
+Having selected and fitted our final predictive model, we will now demonstrate two potential applications of our model. First, we will forecast sports betting handle in Georgia as an example of a potential new market. Second, we will forecast future sports betting handle in North Carolina, an existing competitive mobile sports betting market.
+
+While our model predicts monthly sports betting handle per capita, we can multiply our predictions by a state's population to estimate total monthly handle.
+
+## Georgia - Forecasting a New Market
+
+We will forecast the first three years of sports betting activity in Georgia under each of our four regulatory market structures. For purposes of comparison, we will assume a January 2027 launch and hold Georgia's population constant at its most recent estimate available in our population dataset.
+
+For our three mobile market structures, we will assume that both mobile and retail sports betting are available at launch. For our fourth scenario, we will assume that only retail sports betting is available.
+
+### Creating our Forecast Dataset
+
+```{r}
+# Retrieve Georgia's 2025 population
+georgia_population <- population |>
+  filter(
+    state == "GA",
+    year == 2025
+  ) |>
+  pull(population)
+
+# Display Georgia's population
+georgia_population
+```
+
+```{r}
+# Create a sequence of 36 months beginning in January 2027
+georgia_months <- seq.Date(
+  from = as.Date("2027-01-01"),
+  by = "month",
+  length.out = 36
+)
+
+# Create all combinations of market structure and market maturity
+georgia_forecast <- expand_grid(
+  mobile_market_structure = c(
+    "Competitive",
+    "Restricted",
+    "Exclusive",
+    "None"
+  ),
+  months_since_launch = 0:35
+) |>
+
+  # Create the remaining predictors required by our model
+  mutate(
+    month = georgia_months[months_since_launch + 1],
+
+    population = georgia_population,
+
+    # Use -1 for markets without statewide mobile betting
+    months_since_mobile_launch = if_else(
+      mobile_market_structure == "None",
+      -1,
+      months_since_launch
+    ),
+
+    # Determine the distribution channel
+    distribution_channel = if_else(
+      mobile_market_structure == "None",
+      "Retail",
+      "Both"
+    ),
+
+    # Identify the calendar month
+    calendar_month = month.abb[lubridate::month(month)],
+
+    # Identify inaugural months
+    inaugural_month = months_since_launch == 0,
+
+    inaugural_mobile_month =
+      months_since_mobile_launch == 0,
+
+    # Match the categorical predictor levels
+    # used when fitting our final model
+    mobile_market_structure = factor(
+      mobile_market_structure,
+      levels = levels(model_data$mobile_market_structure)
+    ),
+
+    distribution_channel = factor(
+      distribution_channel,
+      levels = levels(model_data$distribution_channel)
+    ),
+
+    calendar_month = factor(
+      calendar_month,
+      levels = levels(model_data$calendar_month)
+    ),
+
+    inaugural_month = factor(
+      inaugural_month,
+      levels = levels(model_data$inaugural_month)
+    ),
+
+    inaugural_mobile_month = factor(
+      inaugural_mobile_month,
+      levels = levels(model_data$inaugural_mobile_month)
+    )
+  )
+
+# Examine the dimensions of our forecast dataset
+dim(georgia_forecast)
+
+# Verify that there are no missing values
+sum(is.na(georgia_forecast))
+```
+
+Our forecast dataset consists of 144 observations, corresponding to 36 months under each of our four regulatory market structures. Each observation contains the eight predictors required by our final model and a date identifier.
+
+### Forecasting Sports Betting Handle
+
+Having constructed our forecast dataset, we will use our final random forest model to predict monthly sports betting handle per capita under each of the four regulatory market structures. We will then multiply these predictions by Georgia's population to estimate total monthly sports betting handle.
+
+```{r}
+# Generate predictions using our final random forest model
+georgia_forecast <- georgia_forecast |>
+  bind_cols(
+    predict(
+      final_model,
+      new_data = georgia_forecast
+    )
+  ) |>
+
+  # Rename the prediction column
+  rename(predicted_handle_per_capita = .pred) |>
+
+  # Calculate projected monthly sports betting handle
+  mutate(
+    predicted_handle = predicted_handle_per_capita * population
+  )
+```
+
+### Projected Monthly Handle by Market Structure
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Visualize projected monthly sports betting handle
+# under each regulatory market structure
+georgia_forecast |>
+  ggplot(aes(
+    x = month,
+    y = predicted_handle / 1e6,
+    color = mobile_market_structure
+  )) +
+
+  geom_line(linewidth = 1) +
+
+  labs(
+    title = "Georgia - Projected Monthly Sports Betting Handle",
+    subtitle = "First 36 Months of Operations",
+    x = "Month",
+    y = "Projected Handle ($ Millions)",
+    color = "Market Structure"
+  ) +
+
+  theme_minimal()
+```
+
+### Projected Annual Handle by Market Structure
+
+```{r}
+# Calculate projected annual handle under each market structure
+georgia_annual <- georgia_forecast |>
+
+  # Identify the calendar year
+  mutate(year = lubridate::year(month)) |>
+
+  group_by(mobile_market_structure, year) |>
+
+  summarise(
+    annual_handle = sum(predicted_handle),
+    annual_handle_per_capita = sum(predicted_handle_per_capita),
+    .groups = "drop"
+  )
+
+# Display projected annual handle in billions of dollars
+georgia_annual |>
+  select(mobile_market_structure, year, annual_handle) |>
+
+  mutate(annual_handle = annual_handle / 1e9) |>
+
+  pivot_wider(
+    names_from = year,
+    values_from = annual_handle
+  ) |>
+
+  knitr::kable(
+    digits = 3,
+    caption = "Georgia - Projected Annual Handle ($ Billions)"
+  )
+```
+
+Our projections appear to capture several of the relationships identified during our exploratory data analysis. We observe substantially higher projected handle under a competitive mobile market structure, while our exclusive and restricted market structures produce relatively similar results. As expected, projected handle is substantially lower in the absence of statewide mobile sports betting.
+
+Our projections also capture seasonal fluctuations in sports betting activity and growth associated with market maturity. Under a competitive mobile market structure, projected annual handle increases from approximately $6.49 billion in the first year to $8.81 billion in the third year, with annual growth rates declining as the market matures.
+
+These projections are conditional on our assumptions and should not be interpreted as estimates of the causal impact of adopting a particular regulatory market structure.
+
+## North Carolina - Forecasting an Existing Market
+
+While our Georgia analysis demonstrates how our model can be used to forecast sports betting activity in a new market, we will now demonstrate how the same model can be used to forecast future activity in an existing market.
+
+We will use North Carolina as our example and forecast monthly sports betting handle from September 2026 through December 2029. This will allow us to complete our projections for the 2026 calendar year and forecast the following three complete calendar years.
+
+One potential limitation of random forests is their inability to effectively extrapolate beyond the range of observed predictor values. However, by December 2029, North Carolina will have reached 69 months since mobile launch. At least ten states in our modeling dataset have already exceeded this level of market maturity, seven of which have competitive mobile market structures. This provides historical experience at comparable levels of market maturity, although it does not guarantee that future activity in North Carolina will follow the same patterns.
+
+We will assume that North Carolina's population, regulatory market structure and distribution channel remain unchanged throughout our forecast period.
+
+### Creating our Forecast Dataset
+
+```{r}
+# Retrieve the most recent observation for North Carolina
+nc_latest <- model_data |>
+  filter(state == "NC") |>
+  slice_max(
+    order_by = month,
+    n = 1,
+    with_ties = FALSE
+  )
+
+# Examine North Carolina's most recent observation
+glimpse(nc_latest)
+```
+
+```{r}
+# Create a sequence of months through December 2029
+# Remove the first month since it is already in our historical data
+nc_months <- seq.Date(
+  from = nc_latest$month,
+  to = as.Date("2029-12-01"),
+  by = "month"
+)[-1]
+
+# Create our North Carolina forecast dataset
+nc_forecast <- tibble(
+  month = nc_months,
+
+  # Hold population constant
+  population = nc_latest$population,
+
+  # Continue counting months since launch
+  months_since_launch =
+    nc_latest$months_since_launch + seq_along(nc_months),
+
+  # Continue counting months since mobile launch
+  months_since_mobile_launch =
+    nc_latest$months_since_mobile_launch + seq_along(nc_months),
+
+  # Retain the existing market structure and distribution channel
+  mobile_market_structure = nc_latest$mobile_market_structure,
+
+  distribution_channel = nc_latest$distribution_channel,
+
+  # Identify the corresponding calendar month
+  calendar_month = factor(
+    month.abb[lubridate::month(nc_months)],
+    levels = levels(model_data$calendar_month)
+  ),
+
+  # North Carolina is no longer in its inaugural month
+  inaugural_month = factor(
+    FALSE,
+    levels = levels(model_data$inaugural_month)
+  ),
+
+  inaugural_mobile_month = factor(
+    FALSE,
+    levels = levels(model_data$inaugural_mobile_month)
+  )
+)
+
+# Examine the dimensions of our forecast dataset
+dim(nc_forecast)
+
+# Verify that there are no missing values
+sum(is.na(nc_forecast))
+```
+
+Our forecast dataset consists of 40 monthly observations, eight predictors and a date identifier. There are no missing values. North Carolina retains its competitive mobile market structure and its observed Mobile distribution channel.
+
+### Forecasting Sports Betting Handle
+
+```{r}
+# Generate predictions using our final random forest
+nc_forecast <- nc_forecast |>
+  bind_cols(
+    predict(
+      final_model,
+      new_data = nc_forecast
+    )
+  ) |>
+
+  # Rename the prediction column
+  rename(predicted_handle_per_capita = .pred) |>
+
+  # Calculate projected monthly sports betting handle
+  mutate(
+    predicted_handle = predicted_handle_per_capita * population
+  )
+```
+
+### Combining Historical and Projected Results
+
+We will now combine North Carolina's historical sports betting handle with our projected monthly handle. This will allow us to visualize historical and projected sports betting activity from market launch through December 2029.
+
+```{r}
+# Retrieve North Carolina's historical handle
+nc_historical <- sports_market |>
+  filter(state == "NC") |>
+
+  transmute(
+    month,
+    handle,
+    period = "Actual"
+  )
+
+# Retain the corresponding variables from our forecast dataset
+nc_projected <- nc_forecast |>
+  transmute(
+    month,
+    handle = predicted_handle,
+    period = "Projected"
+  )
+
+# Combine historical and projected results
+nc_combined <- bind_rows(
+  nc_historical,
+  nc_projected
+) |>
+  arrange(month)
+
+# Examine the number of actual and projected observations
+nc_combined |>
+  count(period) |>
+  knitr::kable()
+```
+
+### Historical and Projected Monthly Handle
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Visualize historical and projected monthly handle
+nc_combined |>
+  ggplot(aes(
+    x = month,
+    y = handle / 1e6,
+    color = period
+  )) +
+
+    # Connect historical and projected observations
+    geom_line(aes(group = 1), linewidth = 0.9) +
+
+  # Identify the beginning of our forecast period
+  geom_vline(
+    xintercept = as.Date("2026-09-01"),
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+
+  scale_color_manual(
+    values = c(
+      "Actual" = "steelblue",
+      "Projected" = "darkorange"
+    )
+  ) +
+
+  labs(
+    title = "North Carolina - Historical and Projected Handle",
+    subtitle = "March 2024 - December 2029",
+    x = "Month",
+    y = "Handle ($ Millions)",
+    color = "Period"
+  ) +
+
+  theme_minimal()
+```
+
+### Annual Sports Betting Handle
+
+```{r}
+# Calculate annual sports betting handle
+nc_annual <- nc_combined |>
+
+  mutate(year = lubridate::year(month)) |>
+
+  group_by(year) |>
+
+  summarise(
+    actual_months = sum(period == "Actual"),
+    projected_months = sum(period == "Projected"),
+    annual_handle = sum(handle),
+    .groups = "drop"
+  ) |>
+
+  # Identify whether each year contains actual or projected data
+  mutate(
+    period = case_when(
+      projected_months == 0 ~ "Actual",
+      actual_months == 0 ~ "Projected",
+      TRUE ~ "Actual and Projected"
+    )
+  )
+
+# Display annual handle in billions of dollars
+nc_annual |>
+  transmute(
+    Year = year,
+    Period = period,
+    Actual_Months = actual_months,
+    Projected_Months = projected_months,
+    Handle = annual_handle / 1e9
+  ) |>
+
+  knitr::kable(
+    digits = 3,
+    caption = "North Carolina - Annual Sports Betting Handle ($ Billions)"
+  )
+```
+
+Note that our 2024 results reflect a partial calendar year, while our 2026 results incorporate eight months of actual data and four months of projected data.
+
+Our model projects continued growth in sports betting activity in North Carolina, with annual handle increasing from approximately $7.74 billion in 2026 to $9.30 billion in 2029. Projected annual growth rates are relatively modest compared to those observed during the early stages of market development, which is consistent with the findings of our exploratory data analysis.
 
 # Prediction Uncertainty
 
+While our final random forest provides point estimates of monthly sports betting handle per capita, there remains considerable uncertainty associated with these predictions.
+
+To examine this uncertainty, we will use the prediction errors obtained when evaluating our random forest on the test dataset. We will examine the distribution of these errors and use empirical quantiles to construct illustrative uncertainty ranges around our forecasts.
+
+These ranges are not formally calibrated prediction intervals, given that our observations within each state are related and our test dataset was also used for final model selection.
+
+## Examining Prediction Errors
+
+```{r}
+# Retrieve predictions from our random forest
+# evaluation on the test dataset
+rf_test_errors <- rf_final_fit |>
+  collect_predictions() |>
+
+  # Calculate prediction errors as actual minus predicted
+  mutate(
+    prediction_error = handle_per_capita - .pred
+  )
+
+# Summarize our prediction errors
+summary(rf_test_errors$prediction_error)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+# Visualize the distribution of our prediction errors
+rf_test_errors |>
+  ggplot(aes(x = prediction_error)) +
+
+  geom_histogram(
+    bins = 30,
+    fill = "steelblue",
+    color = "white"
+  ) +
+
+  # Identify zero prediction error
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "red"
+  ) +
+
+  labs(
+    title = "Distribution of Random Forest Prediction Errors",
+    subtitle = "Test Dataset",
+    x = "Prediction Error ($ Handle per Capita)",
+    y = "Number of Observations"
+  ) +
+
+  theme_minimal()
+```
+
+## Calculating Empirical Quantiles
+
+We observe that the distribution of our prediction errors is not symmetric around zero. We will therefore use empirical quantiles rather than assume that our prediction errors follow a normal distribution.
+
+```{r}
+# Calculate quantiles of our observed prediction errors
+error_quantiles <- quantile(
+  rf_test_errors$prediction_error,
+  probs = c(
+    0.025,
+    0.10,
+    0.25,
+    0.50,
+    0.75,
+    0.90,
+    0.975
+  )
+)
+
+# Display our empirical quantiles
+error_quantiles
+```
+We will construct three uncertainty ranges corresponding to the central 50%, 80% and 95% of our observed prediction errors.
+
+
+```{r}
+#| fig-width: 9
+#| fig-height: 4
+
+# Create a dataset containing our empirical uncertainty ranges
+error_ranges <- tibble(
+  range = factor(
+    c("50%", "80%", "95%"),
+    levels = c("50%", "80%", "95%")
+  ),
+
+  # Identify the lower and upper quantiles for each range
+  lower = as.numeric(error_quantiles[c("25%", "10%", "2.5%")]),
+  upper = as.numeric(error_quantiles[c("75%", "90%", "97.5%")])
+)
+
+# Visualize our empirical uncertainty ranges
+ggplot(error_ranges, aes(y = range)) +
+
+  # Display the three uncertainty ranges
+  geom_segment(
+    aes(
+      x = lower,
+      xend = upper,
+      yend = range,
+      color = range
+    ),
+    linewidth = 12,
+    lineend = "round"
+  ) +
+
+  # Display the lower bounds
+  geom_text(
+    aes(x = lower, label = sprintf("%.2f", lower)),
+    nudge_y = 0.25,
+    size = 3.5
+  ) +
+
+  # Display the upper bounds
+  geom_text(
+    aes(x = upper, label = sprintf("%.2f", upper)),
+    nudge_y = 0.25,
+    size = 3.5
+  ) +
+
+  # Identify zero prediction error
+  geom_vline(
+    xintercept = 0,
+    linetype = "dashed",
+    color = "red"
+  ) +
+
+  # Assign progressively lighter colors to wider ranges
+  scale_color_manual(
+    values = c(
+      "50%" = "#80A9CC",
+      "80%" = "#B2CBE0",
+      "95%" = "#DFEAF3"
+    )
+  ) +
+
+  scale_x_continuous(
+    breaks = seq(-60, 60, 20),
+    limits = c(-65, 65)
+  ) +
+
+  labs(
+    title = "Empirical Prediction Error Ranges",
+    x = "Prediction Error ($ per Capita)",
+    y = NULL,
+    caption = paste(
+      "Empirical ranges derived from our",
+      nrow(rf_test_errors),
+      "test observations."
+    )
+  ) +
+
+  theme_minimal() +
+
+  theme(
+    legend.position = "none",
+    panel.grid = element_blank()
+  )
+```
+
+## North Carolina - Forecast Uncertainty
+
+We will now apply our empirical quantiles to North Carolina's monthly handle forecasts. We will add the corresponding lower and upper quantiles to our predicted monthly handle per capita and multiply the resulting values by North Carolina's population.
+
+We will also impose a lower bound of zero, given that sports betting handle cannot be negative under normal operating conditions.
+
+```{r}
+# Construct uncertainty ranges around our forecasts
+nc_uncertainty <- nc_forecast |>
+
+  select(
+    month,
+    population,
+    predicted_handle_per_capita
+  ) |>
+
+  mutate(
+    # Calculate our original point forecast
+    point_forecast =
+      predicted_handle_per_capita * population,
+
+    # Calculate the central 50% uncertainty range
+    lower_50 = pmax(
+      0,
+      predicted_handle_per_capita + error_quantiles["25%"]
+    ) * population,
+
+    upper_50 = pmax(
+      0,
+      predicted_handle_per_capita + error_quantiles["75%"]
+    ) * population,
+
+    # Calculate the central 80% uncertainty range
+    lower_80 = pmax(
+      0,
+      predicted_handle_per_capita + error_quantiles["10%"]
+    ) * population,
+
+    upper_80 = pmax(
+      0,
+      predicted_handle_per_capita + error_quantiles["90%"]
+    ) * population,
+
+    # Calculate the central 95% uncertainty range
+    lower_95 = pmax(
+      0,
+      predicted_handle_per_capita + error_quantiles["2.5%"]
+    ) * population,
+
+    upper_95 = pmax(
+      0,
+      predicted_handle_per_capita + error_quantiles["97.5%"]
+    ) * population
+  )
+```
+
+## Visualizing Forecast Uncertainty
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+
+# Create our forecast uncertainty chart
+ggplot(nc_uncertainty, aes(x = month)) +
+
+  # Display the central 95% uncertainty range
+  geom_ribbon(
+    aes(
+      ymin = lower_95 / 1e6,
+      ymax = upper_95 / 1e6,
+      fill = "95%"
+    )
+  ) +
+
+  # Display the central 80% uncertainty range
+  geom_ribbon(
+    aes(
+      ymin = lower_80 / 1e6,
+      ymax = upper_80 / 1e6,
+      fill = "80%"
+    )
+  ) +
+
+  # Display the central 50% uncertainty range
+  geom_ribbon(
+    aes(
+      ymin = lower_50 / 1e6,
+      ymax = upper_50 / 1e6,
+      fill = "50%"
+    )
+  ) +
+
+  # Display our historical handle
+  geom_line(
+    data = nc_historical,
+    aes(y = handle / 1e6),
+    color = "black",
+    linewidth = 0.8
+  ) +
+
+  # Display our point forecasts
+  geom_line(
+    aes(y = point_forecast / 1e6),
+    color = "steelblue4",
+    linewidth = 1
+  ) +
+
+  # Connect the last historical observation to the first forecast
+  geom_line(
+    data = bind_rows(
+      tail(nc_historical, 1) |>
+        select(month, handle),
+      head(nc_projected, 1) |>
+        select(month, handle)
+    ),
+    aes(y = handle / 1e6),
+    color = "black",
+    linewidth = 0.8
+  ) +
+
+  # Identify the beginning of our forecast period
+  geom_vline(
+    xintercept = as.Date("2026-09-01"),
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+
+  # Assign progressively lighter colors to wider ranges
+  scale_fill_manual(
+    values = c(
+      "50%" = "#80A9CC",
+      "80%" = "#B2CBE0",
+      "95%" = "#DFEAF3"
+    ),
+    breaks = c("50%", "80%", "95%")
+  ) +
+
+  labs(
+    title = "North Carolina - Sports Betting Handle and Forecast Uncertainty",
+    subtitle = "Empirical Uncertainty Ranges Through December 2029",
+    x = "Month",
+    y = "Handle ($ Millions)",
+    fill = "Empirical Range",
+    caption = "Black line: actual handle; blue line: point forecast."
+  ) +
+
+  theme_minimal() +
+
+  theme(legend.position = "bottom")
+```
+
+Our uncertainty ranges give us a sense of how much actual sports betting handle could differ from our projections. We also observe that the ranges are not symmetric around our forecasts. We should also keep in mind that these ranges are based on the prediction errors we observed in our test dataset and are not formal prediction intervals. 
+
 # Conclusions
+
+The objective of this project was to develop a model that would allow us to forecast monthly sports betting handle in both existing and potential new markets.
+
+Our exploratory data analysis helped us better understand the relationship between sports betting activity and market structure, market maturity, distribution channels and seasonality.
+
+## Model Performance
+
+Of the two models we evaluated, our random forest outperformed our regression tree, resulting in an approximately 14% reduction in test set RMSE. However, our RMSE of $26.76 in monthly handle per capita highlights the difficulty of predicting sports betting activity in states that were not included in our training dataset.
+
+## Practical Applications
+
+We used Georgia and North Carolina to illustrate how our model can be used to forecast sports betting activity in both new and existing markets.
+
+In the case of Georgia, we projected considerably higher handle under a competitive mobile market structure, while the projections for exclusive and restricted markets were relatively similar.
+
+In the case of North Carolina, our model projects continued growth, with annual handle reaching approximately $9.3 billion by 2029.
+
+In both cases, our projections appear to reflect several of the patterns we observed during our exploratory data analysis, particularly those related to seasonality, market structure and market maturity.
+
+## Model Limitations and Further Development
+
+There are a number of things we could explore further.
+
+First, given the relatively small number of exclusive and restricted mobile markets, it will be interesting to revisit our analysis as more data becomes available.
+
+Second, we assumed that population, market structure and distribution channels would remain unchanged throughout our forecast period. We also need to be mindful that random forests have limitations when making predictions outside the range of the data used to train them.
+
+Third, while we evaluated our model by predicting handle in states that were not included in our training dataset, we could also evaluate its performance by using historical data to predict more recent sports betting activity within the same states.
+
+Finally, while our uncertainty analysis gives us a sense of how much actual handle could differ from our projections, we could explore other approaches to better quantify this uncertainty
 
 # API and Docker
