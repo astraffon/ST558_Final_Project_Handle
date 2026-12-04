@@ -8489,6 +8489,9 @@ $ inaugural_mobile_month     &lt;fct&gt; FALSE</code></pre>
 </section>
 <section id="api-and-docker" class="level1">
 <h1>API and Docker</h1>
+<p>Having fitted our final model, we used the Plumber package in R to make our model accessible through an API. Our API includes two endpoints, one for generating predictions using our eight predictors and another providing information about our project.</p>
+<p>We used Docker to package our application into an image, allowing us to run R, our fitted model and our API in an isolated environment. Swagger UI provides us with a web-based interface through which we can interact with our model and generate predictions.</p>
+<p>The advantage of this approach is that we can make our model available to others without them needing to know R or separately install the software and packages we used to develop it.</p>
 
 
 </section>

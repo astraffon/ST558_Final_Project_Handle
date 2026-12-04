@@ -2881,3 +2881,9 @@ Third, while we evaluated our model by predicting handle in states that were not
 Finally, while our uncertainty analysis gives us a sense of how much actual handle could differ from our projections, we could explore other approaches to better quantify this uncertainty
 
 # API and Docker
+
+Having fitted our final model, we used the Plumber package in R to make our model accessible through an API. Our API includes two endpoints, one for generating predictions using our eight predictors and another providing information about our project.
+
+We used Docker to package our application into an image, allowing us to run R, our fitted model and our API in an isolated environment. Swagger UI provides us with a web-based interface through which we can interact with our model and generate predictions.
+
+The advantage of this approach is that we can make our model available to others without them needing to know R or separately install the software and packages we used to develop it.
